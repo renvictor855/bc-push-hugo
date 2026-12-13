@@ -6,7 +6,7 @@
 
 ```yaml
 # 完整的接入代码就这么多
-- uses: rinvictor855/bc-push-hugo@v1
+- uses: renvictor855/bc-push-hugo@v1
   with:
     push-id: ${{ secrets.BLOGSCLUB_PUSH_ID }}
     push-key: ${{ secrets.BLOGSCLUB_PUSH_KEY }}
@@ -131,7 +131,7 @@ jobs:
         with:
           fetch-depth: 0        # ← 必须！否则无法判断哪些是新增文章
 
-      - uses: rinvictor855/bc-push-hugo@v1
+      - uses: renvictor855/bc-push-hugo@v1
         with:
           push-id: ${{ secrets.BLOGSCLUB_PUSH_ID }}
           push-key: ${{ secrets.BLOGSCLUB_PUSH_KEY }}
@@ -350,4 +350,4 @@ tests/
 
 ---
 
-如果这个 Action 帮到了你，欢迎在 BlogsClub 上给我点个赞。发现问题请开 [Issue](https://github.com/rinvictor855/bc-push-hugo/issues)。
+如果这个 Action 帮到了你，欢迎在 BlogsClub 上给我点个赞。发现问题请开 [Issue](https://github.com/renvictor855/bc-push-hugo/issues)。

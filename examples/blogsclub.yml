@@ -51,7 +51,7 @@ jobs:
           # 必须完整历史，否则无法判断哪些文件是本次新增的
           fetch-depth: 0
 
-      - uses: rinvictor855/bc-push-hugo@v1
+      - uses: renvictor855/bc-push-hugo@v1
         with:
           push-id: ${{ secrets.BLOGSCLUB_PUSH_ID }}
           push-key: ${{ secrets.BLOGSCLUB_PUSH_KEY }}

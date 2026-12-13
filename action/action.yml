@@ -1,6 +1,6 @@
 name: 'BlogsClub Push for Hugo'
 description: '把 Hugo 站点新发布的文章自动推送到 BlogsClub（BC-PUSH-V2 签名，零状态文件，链接取自 Hugo 实际生成的 permalink）'
-author: 'rinvictor855'
+author: 'renvictor855'
 
 branding:
   icon: 'send'
