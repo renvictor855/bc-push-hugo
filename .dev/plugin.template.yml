@@ -7,14 +7,17 @@
 #
 # 仅支持 Hugo。自动读取 baseURL、文章目录和实际 permalink。
 # 不写仓库、不提交文件、不改主题，不影响 Vercel 等部署平台。
-# 默认 main 分支、自动识别 post / posts / blog / articles。
-# 使用 master 等其他默认分支时，修改下面的 branches。
+# 自动识别 post / posts / blog / articles 等文章目录。
+# 只有 content/ 下的改动会触发；同时支持 master 等任意默认分支。
 
 name: BlogsClub 推送
 
 on:
   push:
-    branches: [main]
+    # 只监听内容目录：改主题、改样式、改配置都不会触发，省额度也省时间。
+    # 文章目录名可以是 post / posts / blog / articles，插件会自动识别。
+    paths:
+      - 'content/**'
   workflow_dispatch:
     inputs:
       mode:

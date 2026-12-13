@@ -474,7 +474,9 @@ class TestPluginFile(unittest.TestCase):
 
     def test_triggers_need_no_extra_config(self):
         triggers = self.doc.get("on", self.doc.get(True))
-        self.assertEqual(triggers["push"]["branches"], ["main"])
+        # 不限分支，只限内容目录：适配 main / master 与任意文章目录
+        self.assertEqual(triggers["push"]["paths"], ["content/**"])
+        self.assertNotIn("branches", triggers["push"])
         self.assertIn("workflow_dispatch", triggers)
 
     def test_least_privilege_and_no_state_write(self):

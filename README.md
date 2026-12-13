@@ -56,7 +56,9 @@
 
 **全程不碰命令行的做法**：在博客仓库网页点 `Add file → Upload files`，先在仓库中建立 `.github/workflows/`，再上传插件；或选 `Create new file`，文件名填 `.github/workflows/blogsclub-push.yml`，粘贴插件全文。提交到默认分支。
 
-默认监听 `main` 分支；如果仓库默认分支是 `master`，把插件开头 `branches: [main]` 改为 `branches: [master]`。
+只监听 `content/` 下的改动，**任何默认分支都适用**（`main` / `master` 都行，无需修改）。改主题、改样式、改 Hugo 配置都不会触发这个流程。
+
+> 为什么不是 `content/post/**`：文章目录是自动识别的，写死 `post` 会让 `content/blog/` 这类站点永远不触发。用 `content/**` 既不漏，也不会被无关提交反复触发。
 
 ### 4. 提交并做一次演练
 
