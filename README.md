@@ -1,354 +1,201 @@
 # bc-push-hugo
 
-把 **Hugo** 博客的新文章自动推送到 [BlogsClub](https://www.blogsclub.org/) 的 GitHub Action。
+**一个文件，让 Hugo 新文章自动进入 BlogsClub 待审核队列。**
 
-零配置、零依赖、不改你的仓库。装上之后，你照常用 Markdown 写文章、`git push`，剩下的它做。
+照常写 Markdown、`git push`；插件读取 Hugo 的真实文章链接，完成签名并推送到 BlogsClub。历史文章默认不推，修改旧文章不会重复推。
 
-```yaml
-# 完整的接入代码就这么多
-- uses: renvictor855/bc-push-hugo@v1
-  with:
-    push-id: ${{ secrets.BLOGSCLUB_PUSH_ID }}
-    push-key: ${{ secrets.BLOGSCLUB_PUSH_KEY }}
-```
+- **一个插件文件**：下载 `blogsclub-push.yml`，放到自己的博客仓库即可。
+- **零业务依赖**：不需要 `pip install`、Node.js、数据库或另一个脚本。
+- **不改博客**：不动主题、文章、Hugo 配置，也不影响 Vercel 部署。
+- **自动补全信息**：站点地址、文章目录、真实链接均交给 Hugo 判断。
+- **失败能补救**：网络错误自动重试，也支持手动补推单篇或历史文章。
 
----
+> 适用：GitHub 托管的 Hugo 博客，文章位于 `content/` 下，使用 GitHub Actions。  
+> 不适用：Astro / Hexo 等其他框架，或纯本地、没有 GitHub 仓库的博客。
 
-## 为什么是「零配置」
+## 5 分钟安装
 
-大多数同类工具需要你告诉它：站点地址是什么、内容放在哪个目录、URL 怎么拼、slug 怎么转换。
+### 1. 准备 BlogsClub 凭证
 
-这个 Action **一个都不用填**。它直接问 Hugo：
+在 [BlogsClub](https://www.blogsclub.org/) 创建主动推送凭证，保存 **PushID** 和 **PushKey**。
 
-| 它需要知道 | 怎么得到 |
-|---|---|
-| 站点地址 | `hugo config` 读 `baseURL` |
-| 文章在哪 | `hugo list all` 自己认 `kind=page` 的内容页 |
-| 每篇文章的链接 | **`hugo list all` 输出的 `permalink`** |
-| 发布时间、草稿状态 | 同上 |
+**IP 白名单留空**：GitHub Actions 的出口 IP 不固定。
 
-最后一条是这个项目最关键的地方。别人的做法是「按框架规则推算 URL」，比如把文件名转小写、空格换连字符。问题是 Hugo 的规则比这复杂得多：
+### 2. 把凭证存进博客仓库
 
-- 你在 `hugo.yaml` 写了 `permalinks.post = /p/:slug/`，那 `:slug` 取什么？
-- 文章写了 `url: /p/xxx` 时，`url` 优先，`permalinks` 失效
-- 两个都没写时，Hugo 会拿 **title** 当 slug —— 中文标题会变成 `%E9%BB%91%E9%A9%AC` 这样的百分号编码，**文件名完全不起作用**
+打开**你的博客仓库**：
 
-最后这条是实测出来的（在 Hugo 0.163 上验证）。任何「按文件名推算」的实现，在这种情况下一律会推出死链。
+`Settings → Secrets and variables → Actions → New repository secret`
 
-而 `hugo list all` 输出的是 Hugo **构建时真正使用的** permalink。所以：
+依次添加两条，注意名称和值不要填反：
 
-> 推给 BlogsClub 的链接，和访客点开的链接，永远是同一个字符串。
-
-这不是「更准一点」，而是**不存在猜错的可能**。
-
-## 和 upxuu/bcpush 的区别
-
-[upxuu/bcpush](https://github.com/upxuu/bcpush) 是 Astro 版，思路很好（单文件、零依赖），这个项目受它启发。主要差异：
-
-| | upxuu/bcpush（Astro） | bc-push-hugo（Hugo） |
-|---|---|---|
-| 接入方式 | 复制约 400 行 YAML 到你的仓库 | `uses:` 一行引用 |
-| 配置项 | 站点地址、内容 glob、URL 模板、slug 策略等 8+ 项 | **0 项** |
-| 链接来源 | 用 `github-slugger` **近似** Astro 规则 | Hugo 自己算出的真实 permalink |
-| 已知局限 | 作者注明「装了 github-slugger 才完全一致」 | 无此类局限 |
-| 代码结构 | 脚本内嵌在 workflow 里 | 独立模块 + 57 个测试 |
-| 许可证 | 未指定 | MIT |
-
-如果你的站点是 Astro，用他那个；是 Hugo，用这个。
-
----
-
-## 快速开始
-
-### 第 1 步：拿凭证
-
-登录 BlogsClub 后台，创建推送凭证，记下 **PushID** 和 **PushKey**。
-
-> **IP 白名单一定要留空。** GitHub Actions 的出口 IP 每次运行都可能变，填了固定 IP 会导致随机失败，而且极难排查。
-
-### 第 2 步：存进 Secrets
-
-打开你的博客仓库：
-
-```
-Settings → Secrets and variables → Actions → New repository secret
-```
-
-添加两个：
-
-| Name | Secret |
+| Name（名称） | Secret（值） |
 |---|---|
 | `BLOGSCLUB_PUSH_ID` | 你的 PushID |
 | `BLOGSCLUB_PUSH_KEY` | 你的 PushKey |
 
-PushKey 从此只存在于 GitHub 的加密存储里，不会出现在任何代码、日志或命令行参数中。
+最终列表中应有这两个名称。**不要把 PushKey 写进插件、文章或提交记录。**
 
-### 第 3 步：加一个 workflow
+### 3. 下载并安装插件
 
-在你的博客仓库里新建 `.github/workflows/blogsclub.yml`：
+**[下载插件 blogsclub-push.yml](https://github.com/renvictor855/bc-push-hugo/raw/main/blogsclub-push.yml)**（打开后右键另存为）。
 
-```yaml
-name: BlogsClub 推送
+把它放到**你的博客仓库**的以下位置：
 
-on:
-  push:
-    branches: [main]
-    paths:
-      - 'content/post/**.md'    # ← 改成你的文章目录
-
-  workflow_dispatch:
-    inputs:
-      mode:
-        description: 'auto=只推新增 / single=推单篇 / all=补推历史'
-        type: choice
-        options: [auto, single, all]
-        default: auto
-      article:
-        description: 'mode=single 时的路径，如 content/post/hello.md'
-        required: false
-        default: ''
-      limit:
-        description: '本次最多推几篇（留空=all 模式默认 10）'
-        required: false
-        default: ''
-      dry-run:
-        description: '只演练，不发请求'
-        type: boolean
-        default: false
-
-permissions:
-  contents: read
-
-concurrency:
-  group: blogsclub-push
-  cancel-in-progress: false
-
-jobs:
-  push:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0        # ← 必须！否则无法判断哪些是新增文章
-
-      - uses: renvictor855/bc-push-hugo@v1
-        with:
-          push-id: ${{ secrets.BLOGSCLUB_PUSH_ID }}
-          push-key: ${{ secrets.BLOGSCLUB_PUSH_KEY }}
-          mode: ${{ inputs.mode || 'auto' }}
-          article: ${{ inputs.article }}
-          limit: ${{ inputs.limit }}
-          dry-run: ${{ inputs.dry-run && 'true' || 'false' }}
+```text
+你的博客仓库/
+├── content/
+│   └── post/                       # 你的文章，不需要移动
+├── .github/
+│   └── workflows/
+│       └── blogsclub-push.yml     # 插件放这里
+└── hugo.yaml                       # hugo.toml / hugo.json 也支持
 ```
 
-两个地方容易踩：
+只需要这一个文件。无需下载本仓库的 README、测试或源码，也无需 clone 本仓库。
 
-- **`fetch-depth: 0` 不能省。** 默认的浅克隆只有 1 个提交，Action 找不到「上一次的提交」，就无从判断哪些文件是新增的。
-- **`paths` 要改成你自己的文章目录。** 如果你用 `content/posts/` 或 `content/blog/`，这里和下面的 `section` 都要跟着改。
+**全程不碰命令行的做法**：在博客仓库网页点 `Add file → Upload files`，先在仓库中建立 `.github/workflows/`，再上传插件；或选 `Create new file`，文件名填 `.github/workflows/blogsclub-push.yml`，粘贴插件全文。提交到默认分支。
 
-### 第 4 步：先试运行
+默认监听 `main` 分支；如果仓库默认分支是 `master`，把插件开头 `branches: [main]` 改为 `branches: [master]`。
 
-Actions 页面 → 左侧选 `BlogsClub 推送` → `Run workflow`：
+### 4. 提交并做一次演练
 
-- `mode` 选 `auto`
-- `dry-run` **勾上**
+将插件提交、推送到 GitHub。第一次安装**不会推送历史文章**。
 
-跑完点开这次运行，Summary 里会列出每篇文章将要发送的标题、链接、日期，以及完整的待签名字符串。
+进入博客仓库的 `Actions → BlogsClub 推送 → Run workflow`：
 
-**这一步不会发出任何真实请求。** 请确认：
+1. `mode` 选 `single`；
+2. `article` 填一篇**已发布**文章的完整路径，例如 `content/post/hello.md`；
+3. **保持 `dry_run` 勾选**，运行。
 
-1. 链接能正常打开（复制到浏览器试一下）
-2. 标题和摘要没有乱码
+这次只预览，**不会向 BlogsClub 发送请求**。看到绿色完成状态，并确认日志里的标题、链接、日期、摘要正确即可。
 
-### 第 5 步：正式启用
-
-回到 `Run workflow`，这次 **不勾** `dry-run`。
-
-看到 `inserted` 或 `skipped` 就成功了。从此每次 push 新文章都会自动推送。
-
----
+再运行一次同样的单篇，**取消 `dry_run`**：返回 `inserted` 表示已入库、等待审核；返回 `skipped` 表示 BlogsClub 已有此链接，同样属于成功。
 
 ## 日常使用
 
-| 场景 | 操作 |
+安装完成后，不需要再手动运行：
+
+```text
+新增 content/post/hello.md → 提交 → git push → 自动推送
+```
+
+插件只处理本次 push 中**新增**的 `.md` 文章，并自动：
+
+1. 排除草稿、未来日期文章、栏目 `_index.md`；
+2. 从 Hugo 读取标题、日期和实际 permalink；
+3. 读取 `description` 作为摘要，超长标题/摘要截为 200 字；
+4. 按 BC-PUSH-V2 对最终请求体签名，每篇单独推送；
+5. 识别“新入库 / 重复跳过 / 被拒绝 / 请求失败”，网络及 5xx、429 自动重试；
+6. 在 Actions 日志与 Summary 里给出每篇结果。
+
+### 修改、删除与定时发布
+
+| 操作 | 结果 |
 |---|---|
-| 新文章自动推送 | 什么都不用做，`git push` 即可 |
-| 补推漏掉的一篇 | Actions → Run workflow → `mode=single`，填 `content/post/xxx.md` |
-| 补推全部历史 | `mode=all`，每次推 10 篇，重复运行直到推完 |
-| 只想看看会发什么 | 勾上 `dry-run` |
-| 文章目录是 `content/blog` | 建 workflow 时设 `section: blog`，`paths` 同步改 |
+| 修改旧文章或 `lastmod` | 不重复推送 |
+| 删除文章 | 不推送 |
+| 改文章文件名或移动目录 | 按新增处理；链接未变时通常被 BlogsClub 判为重复 |
+| `draft: true` | 跳过 |
+| 发布时间在将来 | 本次跳过，**到点不会自动补推**；之后手动补推 |
+| 同时新增多篇 | 全部逐篇处理，不因 10 篇批量接口上限而漏推 |
+| 第一次安装、强制推送、历史被改写 | 安全跳过；不会把整个博客当新文章推送 |
 
-## 工作规则
+## 手动补推
 
-### 什么算「新文章」
+`Actions → BlogsClub 推送 → Run workflow`：
 
-本次 push 中，`content/<section>/` 下**新增**的 `.md` 文件。
-
-- 修改旧文章 → **不推**（包括只改 `lastmod`）
-- 改文件名 / 移动位置 → 按「删除 + 新增」处理，会推一次（BlogsClub 端会按链接去重，报 `skipped`）
-
-### 这些会被跳过
-
-| 情况 | 说明 |
-|---|---|
-| `draft: true` | 草稿 |
-| 发布时间晚于当前 | `publishDate` 优先，没写就看 `date` |
-| 缺标题 / 缺链接 | 无法推送 |
-| 域名与 `baseURL` 不符 | 防止推出站外链接 |
-
-跳过不消耗额度。
-
-### 基线保护（重要）
-
-以下四种情况，`before` 提交不可用，`git diff` 会退化成「所有文件都是新增」。如果不拦，**一次就把整个仓库的历史文章全推上去**：
-
-1. 首次 push
-2. 新建分支
-3. 强制推送（force push）
-4. rebase
-
-这个 Action 会识别出这四种情况，**按基线处理，一篇都不推**。需要补历史，请显式用 `mode=all`。
-
-### 未来日期的文章
-
-push 时还没到发布时间，会被跳过。**到点后不会自动补推**（本项目不含定时任务）。到时间后手动跑一次 `mode=single` 或 `mode=all` 即可。
-
-### 失败重试
-
-- 网络错误、HTTP 429、5xx → 退避重试，最多 3 次（2s / 4s）
-- HTTP 401 / 403 → **不重试**，直接失败（凭证或签名问题，重试只会浪费额度）
-- HTTP 400 → 不重试（请求参数有问题）
-
-### 结果判定
-
-不只看 HTTP 200。会解析响应体里的 `code` 和 `details[].status`，区分四种结果：
-
-| 结果 | 含义 | 算成功 |
+| 想做的事 | 选择 | 填写 |
 |---|---|---|
-| `inserted` | 已入库，等待审核 | ✅ |
-| `skipped` | 重复，BlogsClub 已存在 | ✅ |
-| `rejected` | 被拒绝（如域名不符） | ❌ |
-| `failed` | 请求失败、签名错误、响应异常 | ❌ |
+| 补一篇 | `single` | `article` 填 `content/post/你的文章.md` |
+| 补历史 | `all` | `limit` 本次篇数，默认 10 |
+| 只看不发 | 任意 | 勾选 `dry_run` |
 
-只有全部 `inserted` / `skipped` 才返回退出码 0。
+- `all` 按发布时间从旧到新处理，可重复运行；已入库的会被判为 `skipped`。
+- 失败的文章之后可用 `single` 补推。
+- 插件不创建状态文件，去重依赖 Git 新增记录与 BlogsClub 的链接判重。
+- 日常新增文章**不需要**手动运行，`git push` 已自动触发。
+
+## 文章目录不是 `content/post/`？
+
+插件会优先识别常见的 `post / posts / blog / articles`，且支持子目录。只有一个 Hugo 内容栏目时也会自动采用它。
+
+如果站点有多个可能的文章栏目，插件会停止并提示，而不是乱推。在插件的 `env` 中明确指定：
+
+```yaml
+jobs:
+  push:
+    runs-on: ubuntu-latest
+    env:
+      SECTION: blog        # ← 加这一行，值是你的 Hugo section 名
+```
+
+这里的 `blog` 是 Hugo 的 **section**，对应 `content/blog/`。你的文章 front matter 不需要添加任何新字段。
+
+## 常见问题
+
+**Action 显示成功，为什么没推历史文章？**  
+这是默认保护，不是故障。新装插件只推安装后新增的文章；需要历史文章时用 `all`。
+
+**为什么没看到 BlogsClub 的 Action？**  
+GitHub 只发现默认分支 `.github/workflows/` 下的 workflow。确认插件路径与文件名、提交已推送、Actions 已启用。
+
+**HTTP 401 / 403？**  
+检查两个 Secret 的**名称**与值，以及 PushKey 是否有多余空格或换行。密钥无效时不会反复重试。
+
+**日志提示找不到 Hugo 文章？**  
+检查 `SECTION` 是否与实际目录一致、文章是否为 `.md` 正文页、是否有标题和有效 `date`，以及站点能否在本机运行 `hugo list all`。
+
+**推送成功但链接暂时打不开？**  
+Actions 与 Vercel 等部署是并行流程，推送可能早于部署完成。插件不会修改部署配置，也不以部署成功作为推送前置条件。
+
+**提示 Hugo 配置错误？**  
+先修复 Hugo 本身的报错；插件依赖 Hugo 的元数据，不会绕过站点的构建规则。
+
+**如何升级或卸载？**  
+升级：用新版 `blogsclub-push.yml` 替换旧文件并提交。卸载：删除该文件即可；两个 Secret 也可在仓库设置里删除。不会影响文章和网站。
+
+## 安全与许可
+
+- PushKey 只从 GitHub Secrets 进入临时进程环境，**不写入插件**、不进入 Git 历史、不打印到日志。
+- 只申请 `contents: read`，不提交、不推送、不修改博客文件。
+- 完整 Python 逻辑内嵌在插件中，运行前在 GitHub 临时目录展开，运行结束即删除；没有第三方 Python 包。
+- 插件依赖 `actions/checkout@v4`、`actions/setup-python@v5`、`peaceiris/actions-hugo@v3` 获取仓库、Python 与 Hugo。
+- 本插件不是 BlogsClub 官方产品；接口与额度以 BlogsClub 实际规则为准。
+- 许可证：[MIT](LICENSE)。作者：Victor Rim。
+
+欢迎通过 [Issue](https://github.com/renvictor855/bc-push-hugo/issues) 反馈 Hugo 版本、主题或目录结构的兼容问题。
 
 ---
 
-## 输入参数
+## 附录：给维护者
 
-| 参数 | 默认 | 说明 |
-|---|---|---|
-| `push-id` | 必填 | BlogsClub PushID |
-| `push-key` | 必填 | BlogsClub PushKey |
-| `mode` | `auto` | `auto` / `single` / `all` |
-| `article` | 空 | `mode=single` 时的文章路径 |
-| `section` | `post` | 文章目录名，即 `content/<section>/` |
-| `limit` | 空 | 本次最多几篇。空 = auto/single 不限，all 默认 10 |
-| `date-mode` | `human` | `date` 格式：`human` / `iso` / `unix` |
-| `hugo-version` | `latest` | 要安装的 Hugo 版本。留空 = 不安装 |
-| `dry-run` | `false` | 只演练不发请求 |
+普通使用者只需要上面的内容，本节可跳过。
 
-**输出**：`summary`（如 `inserted:1,skipped:0`）、`exit-code`
+| 文件 | 用途 |
+|---|---|
+| `blogsclub-push.yml` | **发布物**，唯一需要分发的插件文件 |
+| `.dev/push_core.py` | 可读的 Python 源码 |
+| `.dev/plugin.template.yml` | 插件外壳模板 |
+| `.dev/build_plugin.py` | 把源码嵌入模板，生成发布物 |
+| `tests/test_push.py` | 70 个测试，直接针对发布物运行 |
+| `.dev/check_plugin.py` | 端到端自检：按 README 装一遍并验证行为 |
+| `.github/workflows/test.yml` | CI：Python 3.10–3.13 矩阵 + 端到端演练 |
 
-## 命令行用法
-
-不想用 Action 也可以本地跑：
+修改流程：
 
 ```bash
-export BLOGSCLUB_PUSH_ID='你的ID'
-export BLOGSCLUB_PUSH_KEY='你的KEY'
-
-# 看看会发什么（不发请求）
-python push.py --single content/post/hello.md --dry-run
-
-# 真推一篇
-python push.py --single content/post/hello.md
-
-# 补推历史，按时间升序，每批 10 篇
-python push.py --all --limit 10
-
-# 推某两个提交之间新增的文章
-python push.py --auto --before HEAD~5 --after HEAD
+# 1. 改 .dev/push_core.py 或 .dev/plugin.template.yml
+# 2. 重新生成发布物
+python .dev/build_plugin.py
+# 3. 测试（会解析发布物，确保测的是真正分发的文件）
+python -m unittest discover -s tests
 ```
 
-其他参数：`--section`、`--date-mode`、`--base-url`、`--retries`、`--api-url`（调试时可指向本地服务）。
+设计取舍记录：
 
-## 排查
-
-<details>
-<summary><b>报错「找不到 hugo 命令」</b></summary>
-
-把 `hugo-version` 设为 `latest` 或你使用的版本，Action 会自动安装。如果环境里已有 hugo，把它设成空字符串跳过安装。
-</details>
-
-<details>
-<summary><b>报错 HTTP 401</b></summary>
-
-1. 确认 Secrets 名称拼写正确（`BLOGSCLUB_PUSH_ID` / `BLOGSCLUB_PUSH_KEY`）
-2. 确认 PushKey 没有多余的空格或换行
-3. 如果推送报「时间戳超出范围」，是 runner 时钟偏差，重新运行即可
-
-用 `dry-run` 跑一次，能读到凭证就说明 Secrets 没问题，问题在凭证本身。
-</details>
-
-<details>
-<summary><b>提示「找不到 before 提交」</b></summary>
-
-`actions/checkout` 少了 `fetch-depth: 0`，浅克隆导致历史不全。
-</details>
-
-<details>
-<summary><b>什么都没推</b></summary>
-
-依次检查：
-
-1. 改动的是不是 `content/<section>/` 下的 **`.md` 文件**
-2. 是不是**新增**而不是修改
-3. `on.push.paths` 有没有把它排除
-4. 是不是刚好处在「基线保护」状态（首次 push / 新分支 / force push）
-</details>
-
-<details>
-<summary><b>文章推了但链接打不开</b></summary>
-
-通常是站点还没部署完，等一会儿。如果持续 404，用 `dry-run` 看输出的链接，和 Hugo 构建出来的 `public/` 目录比对一下。
-</details>
-
-<details>
-<summary><b>想用别的博客框架</b></summary>
-
-这个版本只支持 Hugo，因为元数据全部来自 `hugo list all`。换框架需要改 `push.py` 里的 `hugo_list_all()` 和 `hugo_base_url()` 两个函数，签名、重试、结果判定部分可以原样复用。
-</details>
-
-## 安全
-
-- PushKey 通过环境变量传入，**不接受命令行参数**（避免出现在 shell 历史和进程列表）
-- `dry-run` 用占位密钥计算签名，输出的签名无法用于真实请求
-- 日志从不打印密钥；`Authorization` 头只显示结构，不显示内容
-- Action 只需要 `contents: read` 权限，不写仓库、不提交文件
-
-## 开发
-
-```bash
-# 跑测试（需要 git 与 hugo；无需安装任何依赖）
-python -m unittest discover -s tests -v
-```
-
-测试覆盖：签名可复现性、四种响应判定、重试策略、front matter 解析、日期时区、截断、域名校验，以及在真实 git 仓库上验证基线保护与增量识别。
-
-```
-action.yml       # Action 定义（必须在仓库根目录，GitHub 只认这个位置）
-push.py          # 核心逻辑，只依赖标准库
-examples/
-  blogsclub.yml  # 可直接复制的 workflow 模板
-tests/
-  test_push.py   # 57 个测试
-```
-
-## 许可
-
-[MIT](LICENSE)
-
----
-
-如果这个 Action 帮到了你，欢迎在 BlogsClub 上给我点个赞。发现问题请开 [Issue](https://github.com/renvictor855/bc-push-hugo/issues)。
+- **零状态文件**：用 `git diff --diff-filter=A` 判断新增，避免状态回写触发部署平台重建。
+- **零 URL 猜测**：链接一律取 `hugo list all` 的 `permalink`，因此不依赖 `slug`、`url`、`permalinks` 的具体写法。
+- **默认不推历史**：首次 push、新分支、force push、rebase 时 `before` 不可用，一律按基线处理。
+- **不切断批量**：增量推送不设 10 篇上限，避免一次 push 多篇时永久漏推；仅 `all` 默认每批 10 篇。
+- **只识别唯一目录**：多栏目歧义时停止并提示，宁可让用户填一次 `SECTION`，也不冒推错内容的风险。

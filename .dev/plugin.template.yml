@@ -1,0 +1,138 @@
+# bc-push-hugo · Hugo 博客的 BlogsClub 主动推送插件
+# https://github.com/renvictor855/bc-push-hugo · MIT License
+#
+# 安装：本文件放进你的博客仓库 .github/workflows/blogsclub-push.yml，
+# 再添加 BLOGSCLUB_PUSH_ID、BLOGSCLUB_PUSH_KEY 两个仓库 Secret。
+# 完整图文步骤见仓库 README.md。插件不需要 pip、Node.js 或其他脚本。
+#
+# 仅支持 Hugo。自动读取 baseURL、文章目录和实际 permalink。
+# 不写仓库、不提交文件、不改主题，不影响 Vercel 等部署平台。
+# 默认 main 分支、自动识别 post / posts / blog / articles。
+# 使用 master 等其他默认分支时，修改下面的 branches。
+
+name: BlogsClub 推送
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: '单篇=补推指定文章；历史=补推旧文章'
+        type: choice
+        options: [single, all]
+        default: single
+      article:
+        description: '单篇模式的文章路径，如 content/post/hello.md'
+        type: string
+        required: false
+      limit:
+        description: '历史模式本次最多推几篇（默认 10）'
+        type: number
+        default: 10
+      dry_run:
+        description: '只预览，不发送请求（建议第一次先勾选）'
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: blogsclub-push-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  push:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      # 非默认文章目录才需要填，例如 SECTION: blog；留空自动识别。
+      SECTION: ''
+      # 站点有多个语言、或多栏目无法唯一确定时，建议显式填 SECTION。
+    steps:
+      - name: 读取博客（完整历史用于识别新增文章）
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: 安装 Hugo
+        uses: peaceiris/actions-hugo@v3
+        with:
+          hugo-version: latest
+
+      - name: 准备运行环境
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: 推送新文章到 BlogsClub
+        env:
+          BLOGSCLUB_PUSH_ID: ${{ secrets.BLOGSCLUB_PUSH_ID }}
+          BLOGSCLUB_PUSH_KEY: ${{ secrets.BLOGSCLUB_PUSH_KEY }}
+          BEFORE_SHA: ${{ github.event.before }}
+          AFTER_SHA: ${{ github.sha }}
+          EVENT_NAME: ${{ github.event_name }}
+          MODE: ${{ inputs.mode }}
+          ARTICLE: ${{ inputs.article }}
+          LIMIT: ${{ inputs.limit }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        shell: bash
+        run: |
+          set -uo pipefail
+          # 脚本只存在于 runner 的临时目录，不进入用户的博客仓库。
+          workdir="$(mktemp -d)"
+          trap 'rm -rf "$workdir"' EXIT
+          cat > "$workdir/plugin.py" <<'BLOGSCLUB_PYTHON'
+{{PYTHON_CORE}}          BLOGSCLUB_PYTHON
+
+          args=(--root "$GITHUB_WORKSPACE")
+          [ -n "$SECTION" ] && args+=(--section "$SECTION")
+
+          if [ "$EVENT_NAME" = "push" ]; then
+            args+=(--auto --after "${AFTER_SHA:-HEAD}")
+          else
+            if [ "$DRY_RUN" = "true" ]; then
+              args+=(--dry-run)
+            fi
+            case "$MODE" in
+              single)
+                if [ -z "$ARTICLE" ]; then
+                  echo '::error::请填写文章路径，例如 content/post/hello.md'
+                  exit 2
+                fi
+                args+=(--single "$ARTICLE")
+                ;;
+              all)
+                args+=(--all --limit "${LIMIT:-10}")
+                ;;
+              *)
+                echo '::error::请选择 single 或 all；日常新增文章只需 git push'
+                exit 2
+                ;;
+            esac
+          fi
+
+          output="$workdir/result.log"
+          set +e
+          python3 "$workdir/plugin.py" "${args[@]}" 2>&1 | tee "$output"
+          code="${PIPESTATUS[0]}"
+          set -e
+          {
+            echo '### BlogsClub 推送结果'
+            echo
+            echo "- 运行方式：\`$EVENT_NAME\`"
+            if [ "$DRY_RUN" = "true" ]; then
+              echo '- **本次为演练，没有发送请求**'
+            fi
+            echo "- 结束状态：\`$code\`（0 = 成功、已存在或无需推送）"
+            echo
+            echo '<details><summary>查看完整日志</summary>'
+            echo
+            echo '```text'
+            cat "$output"
+            echo '```'
+            echo '</details>'
+          } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+          exit "$code"

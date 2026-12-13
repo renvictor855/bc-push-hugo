@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # 覆盖 GitHub runner 支持的 Python 版本（3.9 已从 ubuntu-latest 移除）
+        # 覆盖 GitHub runner 支持且仍在维护的 Python 版本
         python: ['3.10', '3.11', '3.12', '3.13']
     steps:
       - uses: actions/checkout@v4
@@ -26,19 +26,19 @@ jobs:
         with:
           hugo-version: 'latest'
 
-      - name: 语法检查
-        run: python -m py_compile push.py
+      - name: 安装测试依赖
+        run: python -m pip install --quiet pyyaml
 
-      - name: 运行测试
+      - name: 测试（直接针对发布物）
         run: python -m unittest discover -s tests -v
 
-  # 用真实的 Hugo 站点跑一遍完整流程，确认脚本能在干净环境里工作
+  # 用真实的 Hugo 站点，按 README 的步骤把插件装进去跑一遍
   e2e:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
-          path: action-repo
+          path: plugin-repo
 
       - uses: actions/setup-python@v5
         with:
@@ -49,40 +49,8 @@ jobs:
         with:
           hugo-version: 'latest'
 
-      - name: 建一个最小 Hugo 站点并演练
-        run: |
-          set -euo pipefail
-          mkdir -p site/content/post
-          cd site
-          cat > hugo.yaml <<'YAML'
-          baseURL: "https://example.com/"
-          title: 演练站点
-          permalinks:
-            post: /p/:slug/
-          YAML
-          cat > content/post/hello.md <<'MD'
-          ---
-          title: 第一篇
-          description: "这是一篇测试文章"
-          url: /p/hello
-          date: 2026-01-01
-          ---
-          正文。
-          MD
-          cat > content/post/draft.md <<'MD'
-          ---
-          title: 草稿
-          draft: true
-          date: 2026-01-01
-          url: /p/draft
-          ---
-          不该被推送。
-          MD
+      - name: 安装 PyYAML
+        run: python -m pip install --quiet pyyaml
 
-          # 演练：草稿应被跳过，正常文章应生成正确的链接与签名
-          python3 ../action-repo/push.py --all --dry-run | tee out.txt
-
-          grep -q 'content/post/hello.md' out.txt
-          grep -q 'https://example.com/p/hello/' out.txt
-          ! grep -q 'content/post/draft.md' out.txt
-          echo "端到端演练通过"
+      - name: 按 README 安装插件并演练
+        run: python3 plugin-repo/.dev/check_plugin.py

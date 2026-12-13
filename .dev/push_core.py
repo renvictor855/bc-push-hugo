@@ -35,7 +35,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode, urlparse
 from urllib.request import Request, urlopen
 
-__version__ = "1.0.0"
+__version__ = "2.0.0"
 
 DEFAULT_API = "https://www.blogsclub.org/openPush"
 CST = timezone(timedelta(hours=8))
@@ -73,6 +73,15 @@ def warn(msg: str) -> None:
 def die(msg: str, code: int = 2) -> None:
     print(f"[错误] {msg}", file=sys.stderr, flush=True)
     sys.exit(code)
+
+
+def _utf8_stdio() -> None:
+    """保证中文在 Windows 控制台与 CI 日志里都不变成乱码。"""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
 
 
 def gh_error(msg: str) -> None:
@@ -137,9 +146,13 @@ def hugo_base_url(root: str, override: str | None) -> str:
             m = re.search(r"^baseurl\s*=\s*['\"]([^'\"]+)['\"]", proc.stdout, re.M | re.I)
             if m:
                 return m.group(1).rstrip("/")
+        else:
+            detail = (proc.stderr or proc.stdout).strip()[:600]
+            die("`hugo config` 执行失败，无法读取站点地址。请先确认 "
+                f"`hugo` 能在本地正常构建：\n{detail}")
     except (FileNotFoundError, subprocess.TimeoutExpired):
         pass
-    die("无法从 `hugo config` 读取 baseURL。请确认已安装 Hugo，或用 --base-url 指定")
+    die("无法从 `hugo config` 读取 baseURL。请确认已安装 Hugo，或在 hugo 配置中设置 baseURL")
     return ""
 
 
@@ -163,13 +176,37 @@ def hugo_list_all(root: str) -> list[dict]:
     return rows
 
 
-def index_articles(rows: list[dict], section: str) -> dict[str, dict]:
-    """只保留指定 section 下的正文页，排除 _index.md 这类栏目页。"""
+def index_articles(rows: list[dict], sections: set[str]) -> dict[str, dict]:
+    """保留指定 section 下的正文页，排除 _index.md 这类栏目页。"""
     return {
         r["path"]: r
         for r in rows
-        if r.get("kind") == "page" and r.get("section") == section
+        if r.get("kind") == "page" and r.get("section") in sections
+        and not r["path"].endswith("/_index.md")
+        and "/." not in "/" + r["path"]
     }
+
+
+def article_sections(rows: list[dict], configured: str = "") -> set[str]:
+    """优先用显式配置；否则从内容页推断，常见 Hugo 目录零配置。"""
+    if configured:
+        return {configured}
+    sections = {r.get("section", "") for r in rows if r.get("kind") == "page"}
+    sections.discard("")
+    if len(sections) == 1:
+        only = next(iter(sections))
+        if only in {"page", "pages"}:
+            die(f"识别到的栏目是“{only}”，看起来是独立页面而不是文章。"
+                "请在插件 jobs.push.env 下设置 SECTION 指向真正的文章目录")
+        return sections
+    candidates = sections & {"post", "posts", "blog", "articles"}
+    if len(candidates) == 1:
+        return candidates
+    if not candidates:
+        die("没有识别到唯一的文章目录。请在插件 jobs.push.env 下设置 "
+            "SECTION，例如 SECTION: post")
+    die("存在多个可能的文章目录：" + "、".join(sorted(candidates)) +
+        "。为避免推错内容，请在插件 jobs.push.env 下明确设置 SECTION")
 
 
 def same_site(link: str, base_url: str) -> bool:
@@ -272,6 +309,9 @@ def build_article(root: str, rel_path: str, row: dict, base_url: str) -> tuple[d
         return None, f"未到发布时间（{effective.isoformat()}），到点后请用 backfill 补推"
 
     date_val = parse_dt(date_raw) or effective
+    # 只读取工作树里仍存在的文章；被删除或改名前的旧路径跳过。
+    if not os.path.isfile(os.path.join(root, rel_path)):
+        return None, "文件不存在（可能已删除或改名）"
     fm = read_front_matter(os.path.join(root, rel_path))
     desc, desc_cut = truncate(fm_scalar(fm, "description"), MAX_DESC)
     title, title_cut = truncate(title, MAX_TITLE)
@@ -365,7 +405,16 @@ def interpret(status: int, text: str) -> tuple[str, dict | None, str]:
     if status == 0:
         return "failed", None, f"网络错误：{text[:200]}"
     if not (200 <= status < 300):
-        hint = "（PushID / PushKey 不正确，或签名算法有变）" if status in (401, 403) else ""
+        hint = "（请检查 PushID / PushKey 与签名算法）" if status in (401, 403) else ""
+        # 个别服务端可能把响应结构直接放在非 2xx 里，先尝试解析业务明细。
+        try:
+            payload = json.loads(text)
+            detail = (payload.get("details") or [{}])[0]
+            verdict = str(detail.get("status", "")).lower()
+            if verdict in ("inserted", "skipped", "rejected"):
+                return verdict, payload, detail.get("reason", "") or payload.get("msg", "")
+        except (json.JSONDecodeError, AttributeError, IndexError, TypeError):
+            pass
         return "failed", None, f"HTTP {status}{hint}：{text[:300]}"
 
     try:
@@ -401,7 +450,7 @@ def interpret(status: int, text: str) -> tuple[str, dict | None, str]:
 # 目标收集
 # --------------------------------------------------------------------------- #
 
-def git_changed(root: str, before: str, after: str, section: str) -> tuple[list[str], str]:
+def git_changed(root: str, before: str, after: str, sections: set[str]) -> tuple[list[str], str]:
     """返回 (本次 push 新增的文章, 基线说明)。
 
     首次 push、新建分支、强制推送、rebase 这四种情况下 before 不可用，
@@ -421,12 +470,13 @@ def git_changed(root: str, before: str, after: str, section: str) -> tuple[list[
         return [], "无法调用 git → 跳过本次推送"
 
     proc = run(["git", "diff", "--name-only", "--diff-filter=A", before, after,
-                "--", f"content/{section}/"], root)
+                "--", "content/"], root)
     if proc.returncode != 0:
         return [], f"`git diff` 失败：{proc.stderr.strip()[:300]}"
 
     files = [l.strip().replace("\\", "/") for l in proc.stdout.splitlines() if l.strip()]
-    return [f for f in files if f.endswith(".md") and not f.endswith("/_index.md")], ""
+    return [f for f in files if f.startswith(tuple(f"content/{s}/" for s in sections))
+            and f.endswith(".md") and not f.endswith("/_index.md")], ""
 
 
 def collect_targets(args, root: str, articles: dict[str, dict]) -> tuple[list[str], list[str]]:
@@ -434,7 +484,7 @@ def collect_targets(args, root: str, articles: dict[str, dict]) -> tuple[list[st
     targets: list[str] = []
 
     if args.auto:
-        changed, note = git_changed(root, args.before, args.after, args.section)
+        changed, note = git_changed(root, args.before, args.after, args.sections)
         if note:
             notes.append(note)
         targets.extend(changed)
@@ -444,10 +494,8 @@ def collect_targets(args, root: str, articles: dict[str, dict]) -> tuple[list[st
             p = line.strip().replace("\\", "/")
             if not p or p.startswith("#"):
                 continue
-            if not p.startswith(f"content/{args.section}/") or not p.endswith(".md"):
-                continue
-            if p.endswith("/_index.md"):
-                notes.append(f"{p}：栏目页，跳过")
+            if p not in articles:
+                notes.append(f"{p}：不是已识别目录中的正式内容页，跳过")
                 continue
             targets.append(p)
 
@@ -455,8 +503,9 @@ def collect_targets(args, root: str, articles: dict[str, dict]) -> tuple[list[st
         p = p.strip().replace("\\", "/")
         if os.path.isabs(p):
             p = os.path.relpath(p, root).replace("\\", "/")
-        if not p.startswith(f"content/{args.section}/") or not p.endswith(".md"):
-            die(f"--single 只接受 content/{args.section}/ 下的 .md：{p}")
+        if p not in articles:
+            die(f"这篇文章不在 Hugo 可识别的文章列表中：{p}。"
+                "请检查路径、section 设置、draft 和 build 配置")
         targets.append(p)
 
     if args.all:
@@ -515,7 +564,7 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--before", default="", help="基线提交（默认读环境变量 BEFORE_SHA）")
     ap.add_argument("--after", default="HEAD", help="目标提交，默认 HEAD")
     ap.add_argument("--dry-run", action="store_true", help="只打印请求内容，不发请求")
-    ap.add_argument("--section", default="post", help="文章目录（Hugo section），默认 post")
+    ap.add_argument("--section", default="", help="文章 Hugo section，默认自动识别")
     ap.add_argument("--date-mode", choices=sorted(DATE_FORMATS), default="human",
                     help="date 字段格式，默认 human")
     ap.add_argument("--limit", type=int, default=None, help="本次最多推几篇")
@@ -529,7 +578,18 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    _utf8_stdio()
     args = build_parser().parse_args(argv)
+    if args.limit is not None and args.limit < 1:
+        die("--limit 必须是大于 0 的整数")
+    if args.retries < 1 or args.retries > 10:
+        die("--retries 必须在 1～10 之间")
+    if args.section and not re.fullmatch(r"[A-Za-z0-9_-]+", args.section):
+        die("--section 只允许字母、数字、下划线与连字符")
+    if os.environ.get("BLOGSCLUB_API_URL"):
+        parsed = urlparse(args.api_url)
+        if parsed.scheme not in ("http", "https"):
+            die("接口地址只支持 http / https")
     root = os.path.abspath(args.root or os.getcwd())
     if not os.path.isdir(root):
         die(f"目录不存在：{root}")
@@ -549,12 +609,14 @@ def main(argv: list[str] | None = None) -> int:
 
     args.base_url_resolved = hugo_base_url(root, args.base_url)
     log(f"站点：{args.base_url_resolved}")
-    log(f"文章目录：content/{args.section}/")
     log(f"模式：{'试运行（不发请求）' if args.dry_run else '真实推送'}"
         f"｜date 格式：{args.date_mode}")
     log("")
 
-    articles = index_articles(hugo_list_all(root), args.section)
+    rows = hugo_list_all(root)
+    args.sections = article_sections(rows, args.section)
+    log(f"识别到文章栏目：{', '.join(sorted(args.sections))}")
+    articles = index_articles(rows, args.sections)
     targets, notes = collect_targets(args, root, articles)
     for note in notes:
         log(f"提示 · {note}")

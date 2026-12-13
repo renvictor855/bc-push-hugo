@@ -16,13 +16,36 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import types
 import unittest
+import yaml
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
-spec = importlib.util.spec_from_file_location("push", os.path.join(ROOT, "push.py"))
-push = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(push)
+# 插件以单文件发布，测试直接针对发布物，避免“测试通过但插件是旧的”
+PLUGIN = os.path.join(ROOT, "blogsclub-push.yml")
+
+
+def _extract_core() -> str:
+    """从单文件插件的 heredoc 里取出可读源码用于测试。
+
+    YAML 块标量会剥掉公共缩进，所以这里同样按第一行正文的缩进还原。
+    """
+    with open(PLUGIN, encoding="utf-8") as fh:
+        lines = fh.read().splitlines()
+    start = next(i for i, l in enumerate(lines)
+                 if "BLOGSCLUB_PYTHON" in l and l.strip().startswith("cat >"))
+    end = next(i for i, l in enumerate(lines)
+               if l.strip() == "BLOGSCLUB_PYTHON" and i > start)
+    body = lines[start + 1:end]
+    indent = len(body[0]) - len(body[0].lstrip())
+    return "\n".join(l[indent:] if l.strip() else "" for l in body) + "\n"
+
+
+CORE = _extract_core()
+push = types.ModuleType("push")
+push.__dict__["__file__"] = PLUGIN
+exec(compile(CORE, PLUGIN, "exec"), push.__dict__)
 
 
 class TestSignature(unittest.TestCase):
@@ -305,7 +328,7 @@ class GitRepoCase(unittest.TestCase):
                               capture_output=True, text=True).stdout.strip()
 
     def changed(self, before, after="HEAD"):
-        files, note = push.git_changed(self.repo, before, after, "post")
+        files, note = push.git_changed(self.repo, before, after, {"post"})
         return files, note
 
     # --- 四种基线场景：都不应该推任何东西 ---
@@ -377,7 +400,7 @@ class TestArticleFiltering(GitRepoCase):
     def setUp(self):
         super().setUp()
         self.base = push.hugo_base_url(self.repo, None)
-        self.rows = push.index_articles(push.hugo_list_all(self.repo), "post")
+        self.rows = push.index_articles(push.hugo_list_all(self.repo), {"post"})
 
     def art(self, rel):
         return push.build_article(self.repo, rel, self.rows[rel], self.base)
@@ -389,7 +412,7 @@ class TestArticleFiltering(GitRepoCase):
 
     def test_draft_skipped(self):
         self.write("d.md", _post("草稿", "d", "2026-01-01", extra="draft: true\n"))
-        self.rows = push.index_articles(push.hugo_list_all(self.repo), "post")
+        self.rows = push.index_articles(push.hugo_list_all(self.repo), {"post"})
         self.rows["content/post/d.md"]["draft"] = "true"
         a, why = self.art("content/post/d.md")
         self.assertIsNone(a)
@@ -397,7 +420,7 @@ class TestArticleFiltering(GitRepoCase):
 
     def test_future_skipped(self):
         self.write("f.md", _post("未来", "f", "2027-06-01"))
-        self.rows = push.index_articles(push.hugo_list_all(self.repo), "post")
+        self.rows = push.index_articles(push.hugo_list_all(self.repo), {"post"})
         a, why = self.art("content/post/f.md")
         self.assertIsNone(a)
         self.assertIn("未到发布时间", why)
@@ -405,7 +428,7 @@ class TestArticleFiltering(GitRepoCase):
     def test_publish_date_respected(self):
         self.write("p.md", _post("定时", "p", "2026-01-01",
                                  extra="publishDate: 2027-01-01T00:00:00+08:00\n"))
-        self.rows = push.index_articles(push.hugo_list_all(self.repo), "post")
+        self.rows = push.index_articles(push.hugo_list_all(self.repo), {"post"})
         a, why = self.art("content/post/p.md")
         self.assertIsNone(a)
         self.assertIn("未到发布时间", why)
@@ -413,7 +436,7 @@ class TestArticleFiltering(GitRepoCase):
     def test_link_uses_hugo_permalink_not_filename(self):
         """文件名与 url 不一致时，必须用 Hugo 算出的 permalink。"""
         self.write("weird-filename.md", _post("奇怪文件名", "real-slug", "2026-01-01"))
-        self.rows = push.index_articles(push.hugo_list_all(self.repo), "post")
+        self.rows = push.index_articles(push.hugo_list_all(self.repo), {"post"})
         a, why = self.art("content/post/weird-filename.md")
         self.assertIsNotNone(a, why)
         self.assertEqual(a["link"], "https://example.com/p/real-slug/")
@@ -430,6 +453,90 @@ class TestInterpreterEdge(unittest.TestCase):
     def test_list_payload_is_failure(self):
         v, _, _ = push.interpret(200, "[]")
         self.assertEqual(v, "failed")
+
+
+class TestPluginFile(unittest.TestCase):
+    """插件必须是可直接落盘使用的单个 workflow 文件。"""
+
+    def setUp(self):
+        with open(PLUGIN, encoding="utf-8") as fh:
+            self.text = fh.read()
+        self.doc = yaml.safe_load(self.text)
+
+    def test_is_valid_workflow(self):
+        self.assertEqual(self.doc["name"], "BlogsClub 推送")
+        self.assertIn("push", self.doc["jobs"])
+
+    def test_embedded_python_is_complete(self):
+        self.assertIn("BC-PUSH-V2", CORE)
+        self.assertIn("def sign_body", CORE)
+        compile(CORE, PLUGIN, "exec")      # 语法错误会在这里抛出
+
+    def test_triggers_need_no_extra_config(self):
+        triggers = self.doc.get("on", self.doc.get(True))
+        self.assertEqual(triggers["push"]["branches"], ["main"])
+        self.assertIn("workflow_dispatch", triggers)
+
+    def test_least_privilege_and_no_state_write(self):
+        self.assertEqual(self.doc["permissions"], {"contents": "read"})
+        self.assertIn("persist-credentials: false", self.text)
+        # 只检查真正会被执行的命令；提示文案里出现 “git push” 字样不算写操作
+        steps = self.doc["jobs"]["push"]["steps"]
+        executed = "\n".join(s["run"] for s in steps if "run" in s)
+        self.assertNotRegex(
+            executed,
+            r"(?m)^\s*(git\s+(push|commit|add|tag|checkout\s+-b)|gh\s+)\b")
+        # 凭证绝不能出现在落盘的脚本里，只能经环境变量传入
+        self.assertNotRegex(executed, r"(?i)(push[_-]?key|push[_-]?id)\s*=\s*['\"][^'\"$]")
+
+    def test_secrets_are_only_referenced(self):
+        self.assertIn("secrets.BLOGSCLUB_PUSH_ID", self.text)
+        self.assertIn("secrets.BLOGSCLUB_PUSH_KEY", self.text)
+        # 真实凭证绝不能出现在发布物里
+        self.assertNotRegex(self.text, r"[0-9a-f]{64}")
+
+    def test_python_core_is_indented_for_yaml(self):
+        step = self.doc["jobs"]["push"]["steps"][-1]["run"]
+        self.assertIn("BLOGSCLUB_PYTHON", step)
+        self.assertIn("--auto", step)
+
+
+class TestSectionDetection(unittest.TestCase):
+    """目录推断错了会推出站内所有页面，必须逐类验证。"""
+
+    def rows(self, *sections):
+        return [{"path": f"content/{s}/a.md", "kind": "page", "section": s}
+                for s in sections]
+
+    def test_single_section_is_used(self):
+        self.assertEqual(push.article_sections(self.rows("blog")), {"blog"})
+
+    def test_common_names_win_over_unknown(self):
+        self.assertEqual(push.article_sections(self.rows("blog", "notes")), {"blog"})
+
+    def test_multiple_common_names_abort(self):
+        with self.assertRaises(SystemExit):
+            push.article_sections(self.rows("post", "blog"))
+
+    def test_explicit_section_overrides(self):
+        self.assertEqual(push.article_sections(self.rows("blog", "notes"), "notes"),
+                         {"notes"})
+
+    def test_pages_only_is_rejected(self):
+        with self.assertRaises(SystemExit):
+            push.article_sections(self.rows("page"))
+
+    def test_no_content_pages_abort(self):
+        with self.assertRaises(SystemExit):
+            push.article_sections([])
+
+    def test_index_and_hidden_files_are_excluded(self):
+        rows = self.rows("post") + [
+            {"path": "content/post/_index.md", "kind": "page", "section": "post"},
+            {"path": "content/post/.draft.md", "kind": "page", "section": "post"},
+        ]
+        self.assertEqual(list(push.index_articles(rows, {"post"})),
+                         ["content/post/a.md"])
 
 
 if __name__ == "__main__":
