@@ -12,8 +12,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # 覆盖 GitHub runner 常见的 Python 版本
-        python: ['3.9', '3.11', '3.13']
+        # 覆盖 GitHub runner 支持的 Python 版本（3.9 已从 ubuntu-latest 移除）
+        python: ['3.10', '3.11', '3.12', '3.13']
     steps:
       - uses: actions/checkout@v4
 
