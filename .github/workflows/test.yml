@@ -27,7 +27,7 @@ jobs:
           hugo-version: 'latest'
 
       - name: 语法检查
-        run: python -m py_compile action/push.py
+        run: python -m py_compile push.py
 
       - name: 运行测试
         run: python -m unittest discover -s tests -v
@@ -80,7 +80,7 @@ jobs:
           MD
 
           # 演练：草稿应被跳过，正常文章应生成正确的链接与签名
-          python3 ../action-repo/action/push.py --all --dry-run | tee out.txt
+          python3 ../action-repo/push.py --all --dry-run | tee out.txt
 
           grep -q 'content/post/hello.md' out.txt
           grep -q 'https://example.com/p/hello/' out.txt

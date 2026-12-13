@@ -259,16 +259,16 @@ export BLOGSCLUB_PUSH_ID='你的ID'
 export BLOGSCLUB_PUSH_KEY='你的KEY'
 
 # 看看会发什么（不发请求）
-python action/push.py --single content/post/hello.md --dry-run
+python push.py --single content/post/hello.md --dry-run
 
 # 真推一篇
-python action/push.py --single content/post/hello.md
+python push.py --single content/post/hello.md
 
 # 补推历史，按时间升序，每批 10 篇
-python action/push.py --all --limit 10
+python push.py --all --limit 10
 
 # 推某两个提交之间新增的文章
-python action/push.py --auto --before HEAD~5 --after HEAD
+python push.py --auto --before HEAD~5 --after HEAD
 ```
 
 其他参数：`--section`、`--date-mode`、`--base-url`、`--retries`、`--api-url`（调试时可指向本地服务）。
@@ -317,7 +317,7 @@ python action/push.py --auto --before HEAD~5 --after HEAD
 <details>
 <summary><b>想用别的博客框架</b></summary>
 
-这个版本只支持 Hugo，因为元数据全部来自 `hugo list all`。换框架需要改 `action/push.py` 里的 `hugo_list_all()` 和 `hugo_base_url()` 两个函数，签名、重试、结果判定部分可以原样复用。
+这个版本只支持 Hugo，因为元数据全部来自 `hugo list all`。换框架需要改 `push.py` 里的 `hugo_list_all()` 和 `hugo_base_url()` 两个函数，签名、重试、结果判定部分可以原样复用。
 </details>
 
 ## 安全
@@ -337,9 +337,10 @@ python -m unittest discover -s tests -v
 测试覆盖：签名可复现性、四种响应判定、重试策略、front matter 解析、日期时区、截断、域名校验，以及在真实 git 仓库上验证基线保护与增量识别。
 
 ```
-action/
-  action.yml     # Action 定义
-  push.py        # 核心逻辑，只依赖标准库
+action.yml       # Action 定义（必须在仓库根目录，GitHub 只认这个位置）
+push.py          # 核心逻辑，只依赖标准库
+examples/
+  blogsclub.yml  # 可直接复制的 workflow 模板
 tests/
   test_push.py   # 57 个测试
 ```

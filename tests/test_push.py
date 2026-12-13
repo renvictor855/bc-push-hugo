@@ -20,7 +20,7 @@ import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
-spec = importlib.util.spec_from_file_location("push", os.path.join(ROOT, "action", "push.py"))
+spec = importlib.util.spec_from_file_location("push", os.path.join(ROOT, "push.py"))
 push = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(push)
 
