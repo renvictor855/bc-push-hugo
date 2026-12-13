@@ -1,0 +1,62 @@
+# 复制这个文件到你的博客仓库的 .github/workflows/ 下即可使用。
+#
+# 需要先做两件事：
+#   1. Settings → Secrets and variables → Actions 添加：
+#        BLOGSCLUB_PUSH_ID
+#        BLOGSCLUB_PUSH_KEY
+#   2. 把下面两处 content/post/ 改成你自己的文章目录（如果你不是 content/post）
+
+name: BlogsClub 推送
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'content/post/**.md'
+
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'auto=只推新增 / single=推单篇 / all=补推历史'
+        type: choice
+        options: [auto, single, all]
+        default: auto
+      article:
+        description: 'mode=single 时的文章路径，如 content/post/hello.md'
+        required: false
+        default: ''
+      limit:
+        description: '本次最多推几篇（留空 = all 模式默认 10）'
+        required: false
+        default: ''
+      dry-run:
+        description: '只演练，不发请求'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: blogsclub-push
+  cancel-in-progress: false
+
+jobs:
+  push:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # 必须完整历史，否则无法判断哪些文件是本次新增的
+          fetch-depth: 0
+
+      - uses: rinvictor855/bc-push-hugo@v1
+        with:
+          push-id: ${{ secrets.BLOGSCLUB_PUSH_ID }}
+          push-key: ${{ secrets.BLOGSCLUB_PUSH_KEY }}
+          mode: ${{ inputs.mode || 'auto' }}
+          article: ${{ inputs.article }}
+          limit: ${{ inputs.limit }}
+          dry-run: ${{ inputs.dry-run && 'true' || 'false' }}
+          # section: post      # 文章目录是 content/blog 时改成 blog

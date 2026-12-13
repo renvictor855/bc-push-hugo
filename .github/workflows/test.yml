@@ -1,0 +1,88 @@
+name: 测试
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # 覆盖 GitHub runner 常见的 Python 版本
+        python: ['3.9', '3.11', '3.13']
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+
+      - name: 安装 Hugo
+        uses: peaceiris/actions-hugo@v3
+        with:
+          hugo-version: 'latest'
+
+      - name: 语法检查
+        run: python -m py_compile action/push.py
+
+      - name: 运行测试
+        run: python -m unittest discover -s tests -v
+
+  # 用真实的 Hugo 站点跑一遍完整流程，确认脚本能在干净环境里工作
+  e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: action-repo
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: 安装 Hugo
+        uses: peaceiris/actions-hugo@v3
+        with:
+          hugo-version: 'latest'
+
+      - name: 建一个最小 Hugo 站点并演练
+        run: |
+          set -euo pipefail
+          mkdir -p site/content/post
+          cd site
+          cat > hugo.yaml <<'YAML'
+          baseURL: "https://example.com/"
+          title: 演练站点
+          permalinks:
+            post: /p/:slug/
+          YAML
+          cat > content/post/hello.md <<'MD'
+          ---
+          title: 第一篇
+          description: "这是一篇测试文章"
+          url: /p/hello
+          date: 2026-01-01
+          ---
+          正文。
+          MD
+          cat > content/post/draft.md <<'MD'
+          ---
+          title: 草稿
+          draft: true
+          date: 2026-01-01
+          url: /p/draft
+          ---
+          不该被推送。
+          MD
+
+          # 演练：草稿应被跳过，正常文章应生成正确的链接与签名
+          python3 ../action-repo/action/push.py --all --dry-run | tee out.txt
+
+          grep -q 'content/post/hello.md' out.txt
+          grep -q 'https://example.com/p/hello/' out.txt
+          ! grep -q 'content/post/draft.md' out.txt
+          echo "端到端演练通过"
