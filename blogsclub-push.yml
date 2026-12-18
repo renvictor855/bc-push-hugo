@@ -559,14 +559,25 @@ jobs:
               except (FileNotFoundError, subprocess.TimeoutExpired):
                   return [], "无法调用 git → 跳过本次推送"
           
-              proc = run(["git", "diff", "--name-only", "--diff-filter=A", before, after,
-                          "--", "content/"], root)
+              # -z：路径按 NUL 分隔、原样输出 UTF-8。否则 git 会把中文路径转义成
+              # "content/post/\350\241\214\345\226\204.md" 并加引号，导致后面的
+              # content/post/ 前缀与 .md 后缀判断全部失配，文章被静默丢弃。
+              proc = run(["git", "-c", "core.quotepath=false", "diff", "--name-only", "-z",
+                          "--diff-filter=A", before, after, "--", "content/"], root)
               if proc.returncode != 0:
                   return [], f"`git diff` 失败：{proc.stderr.strip()[:300]}"
           
-              files = [l.strip().replace("\\", "/") for l in proc.stdout.splitlines() if l.strip()]
-              return [f for f in files if f.startswith(tuple(f"content/{s}/" for s in sections))
-                      and f.endswith(".md") and not f.endswith("/_index.md")], ""
+              files = [p.strip().replace("\\", "/") for p in proc.stdout.split("\0") if p.strip()]
+              matched = [f for f in files
+                         if f.startswith(tuple(f"content/{s}/" for s in sections))
+                         and f.endswith(".md") and not f.endswith("/_index.md")]
+              if files and not matched:
+                  # 有改动却一篇都没识别出来，通常是目录配置不对；必须让用户看见，不能静默成功
+                  return [], ("本次新增的内容文件不在识别的文章目录内，已忽略："
+                              + "、".join(files[:5])
+                              + ("…" if len(files) > 5 else "")
+                              + "。如果这些确实是文章，请检查 SECTION 设置")
+              return matched, ""
           
           
           def collect_targets(args, root: str, articles: dict[str, dict]) -> tuple[list[str], list[str]]:

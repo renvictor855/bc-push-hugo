@@ -386,6 +386,35 @@ class GitRepoCase(unittest.TestCase):
         files, _ = self.changed(self.c1)
         self.assertEqual(files, [])
 
+    def test_chinese_filename_is_recognized(self):
+        """git 默认会把中文路径转义成 \\350\\241\\214 并加引号，
+        必须用 -z / quotepath=false 拿到原样路径，否则中文文件名永远推不上去。"""
+        self.write("行善.md", _post("行善", "benevolence", "2026-12-19"))
+        self.commit()
+        files, note = self.changed(self.c1)
+        self.assertEqual(files, ["content/post/行善.md"])
+        self.assertEqual(note, "")
+
+    def test_mixed_ascii_and_chinese(self):
+        self.write("plain.md", _post("英文名", "plain", "2026-12-19"))
+        self.write("带 空格 的中文.md", _post("带空格", "spaced", "2026-12-19"))
+        self.commit()
+        files, _ = self.changed(self.c1)
+        self.assertIn("content/post/plain.md", files)
+        self.assertIn("content/post/带 空格 的中文.md", files)
+        self.assertEqual(len(files), 2)
+
+    def test_unrelated_section_is_reported_not_silent(self):
+        """有新增内容但不在文章目录时，必须给出提示而不是静默成功。"""
+        os.makedirs(os.path.join(self.repo, "content", "notes"), exist_ok=True)
+        with open(os.path.join(self.repo, "content", "notes", "x.md"), "w",
+                  encoding="utf-8") as f:
+            f.write("---\ntitle: 笔记\n---\n")
+        self.commit()
+        files, note = self.changed(self.c1)
+        self.assertEqual(files, [])
+        self.assertIn("不在识别的文章目录内", note)
+
     def test_multiple_new_files_all_kept(self):
         for i in range(12):
             self.write(f"n{i}.md", _post(f"批量{i}", f"n{i}", "2026-12-01"))
